@@ -61,21 +61,6 @@ export default function TabLayout() {
         }}
       />
 
-      {/* Menu Tab */}
-      <Tabs.Screen
-        name="menu"
-        options={{
-          title: 'Menu',
-          tabBarIcon: ({ focused }) => (
-            <Ionicons
-              name={focused ? 'restaurant' : 'restaurant-outline'}
-              size={19}
-              color={focused ? '#FFA500' : '#FFFFFF'}
-            />
-          ),
-        }}
-      />
-
       {/* Reservations Tab */}
       <Tabs.Screen
         name="reservations"

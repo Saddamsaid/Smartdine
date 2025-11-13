@@ -1,9 +1,13 @@
+import { auth, db } from '@/firebase/firebase';
 import { Ionicons, MaterialIcons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { useRouter } from 'expo-router';
+import { onAuthStateChanged } from 'firebase/auth';
+import { addDoc, collection, doc, getDoc } from 'firebase/firestore';
 import React, { useEffect, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   Dimensions,
   FlatList,
@@ -19,145 +23,128 @@ import {
 
 const { width } = Dimensions.get('window');
 
-interface Restaurant {
-  id: string;
-  name: string;
-  image: any;
-  rating: number;
-  location: string;
-  cuisine: string;
-}
+// Color scheme
+const COLORS = {
+  primary: '#FF6B6B',       // Vibrant coral
+  primaryLight: '#FFE8E8',   // Light coral
+  secondary: '#4A6FA5',     // Deep blue
+  background: '#F8F9FA',    // Light background
+  card: '#FFFFFF',          // White cards
+  text: '#333333',          // Dark text
+  textSecondary: '#666666', // Secondary text
+  success: '#4CAF50',       // Green for confirmed
+  completed: '#8BC34A',     // Light green for completed
+  cancelled: '#F44336',     // Red for cancelled
+  border: '#E0E0E0',        // Light border
+  placeholder: '#999999',   // Placeholder text
+};
 
 interface Reservation {
   id: string;
   restaurantId: string;
   restaurantName: string;
+  restaurantImage: string;
+  restaurantLocation: string;
+  customerName: string;
   date: string;
   time: string;
   partySize: number;
-  tablePreference?: string;
   specialRequests?: string;
   status: 'confirmed' | 'completed' | 'cancelled';
+  createdAt: string;
+  userId: string;
 }
 
-const restaurants: Restaurant[] = [
-  { 
-    id: '1', 
-    name: 'Nyama Choma Paradise', 
-    image: require('@/assets/images/restaurant1.jpeg'), 
-    rating: 4.7,
-    location: 'Nairobi CBD',
-    cuisine: 'Kenyan BBQ'
-  },
-  { 
-    id: '2', 
-    name: 'Ugali Express', 
-    image: require('@/assets/images/restaurant2.jpeg'), 
-    rating: 4.3,
-    location: 'Westlands',
-    cuisine: 'Traditional Kenyan'
-  },
-  { 
-    id: '3', 
-    name: 'Savanna Grill', 
-    image: require('@/assets/images/restaurant3.jpeg'), 
-    rating: 4.9,
-    location: 'Karen',
-    cuisine: 'African Fusion'
-  },
-  { 
-    id: '4', 
-    name: 'Mama Oliech Restaurant', 
-    image: require('@/assets/images/restaurant4.jpeg'), 
-    rating: 4.5,
-    location: 'Kilimani',
-    cuisine: 'Lakeside Delicacies'
-  },
-];
-
 const partySizes = [1, 2, 3, 4, 5, 6, 7, 8];
-const tablePreferences = ['Outdoor', 'Window', 'Private', 'Bar', 'None'];
 
-// Sample cached reservation history
-const cachedReservations: Reservation[] = [
-  {
-    id: '1',
-    restaurantId: '1',
-    restaurantName: 'Nyama Choma Paradise',
-    date: 'Jun 15',
-    time: '7:30 PM',
-    partySize: 4,
-    tablePreference: 'Outdoor',
-    status: 'completed'
-  },
-  {
-    id: '2',
-    restaurantId: '2',
-    restaurantName: 'Ugali Express',
-    date: 'May 20',
-    time: '6:00 PM',
-    partySize: 2,
-    tablePreference: 'Window',
-    status: 'completed'
-  },
-  {
-    id: '3',
-    restaurantId: '3',
-    restaurantName: 'Savanna Grill',
-    date: 'Apr 10',
-    time: '8:00 PM',
-    partySize: 6,
-    status: 'completed'
-  },
-  {
-    id: '4',
-    restaurantId: '4',
-    restaurantName: 'Mama Oliech Restaurant',
-    date: 'Mar 5',
-    time: '7:00 PM',
-    partySize: 3,
-    status: 'cancelled'
-  }
-];
+interface Restaurant {
+  id: string;
+  name: string;
+  image: string;
+  location: string;
+}
 
 const ReservationsScreen: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'upcoming' | 'history'>('upcoming');
   const [showReservationModal, setShowReservationModal] = useState(false);
-  const [selectedRestaurant, setSelectedRestaurant] = useState<Restaurant | null>(null);
   const [date, setDate] = useState(new Date());
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [time, setTime] = useState(new Date());
   const [showTimePicker, setShowTimePicker] = useState(false);
   const [partySize, setPartySize] = useState(2);
-  const [tablePreference, setTablePreference] = useState('');
   const [specialRequests, setSpecialRequests] = useState('');
   const [reservations, setReservations] = useState<Reservation[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [historyFilter, setHistoryFilter] = useState<'all' | 'completed' | 'cancelled'>('all');
+  const [userName, setUserName] = useState('');
+  const [restaurant, setRestaurant] = useState<Restaurant | null>(null);
+  const [userId, setUserId] = useState('');
   const router = useRouter();
 
-  // Load reservations from cache on component mount
-  useEffect(() => {
-    const loadReservations = async () => {
-      try {
-        // Try to load from AsyncStorage
-        const savedReservations = await AsyncStorage.getItem('reservations');
-        if (savedReservations) {
-          setReservations(JSON.parse(savedReservations));
-        } else {
-          // If no saved reservations, use the cached ones
-          setReservations(cachedReservations);
-          await AsyncStorage.setItem('reservations', JSON.stringify(cachedReservations));
-        }
-      } catch (error) {
-        console.error('Failed to load reservations', error);
-        // Fallback to cached reservations
-        setReservations(cachedReservations);
-      }
-    };
+  // SmartDine restaurant details
+  const smartDineRestaurant = {
+    id: 'smartdine_restaurant_001',
+    name: 'SmartDine',
+    image: 'https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?ixlib=rb-1.2.1&auto=format&fit=crop&w=500&q=60',
+    location: '123 Main Street, City Center'
+  };
 
-    loadReservations();
+  // Load user data and reservations
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      if (user) {
+        setUserId(user.uid);
+        // Set SmartDine as the default restaurant
+        setRestaurant(smartDineRestaurant);
+
+        // Fetch user details
+        const userDoc = await getDoc(doc(db, 'users', user.uid));
+        if (userDoc.exists()) {
+          setUserName(userDoc.data().name || '');
+        }
+
+        // Load reservations from cache
+        try {
+          setLoading(true);
+          await new Promise(resolve => setTimeout(resolve, 800));
+          
+          const savedReservations = await AsyncStorage.getItem('reservations');
+          if (savedReservations) {
+            const parsedReservations = JSON.parse(savedReservations);
+            setReservations(parsedReservations);
+          } else {
+            setReservations([]);
+          }
+        } catch (error) {
+          console.error('Failed to load reservations', error);
+          setReservations([]);
+        } finally {
+          setLoading(false);
+        }
+      } else {
+        router.replace('/auth');
+      }
+    });
+
+    return unsubscribe;
   }, []);
 
-  // Save reservations to cache whenever they change
+  // Helper functions
+  const addDays = (date: Date, days: number): Date => {
+    const result = new Date(date);
+    result.setDate(result.getDate() + days);
+    return result;
+  };
+
+  const formatDate = (date: Date): string => {
+    return date.toLocaleDateString('en-US', { 
+      weekday: 'short', 
+      month: 'short', 
+      day: 'numeric' 
+    });
+  };
+
+  // Save reservations to cache
   useEffect(() => {
     const saveReservations = async () => {
       try {
@@ -173,38 +160,49 @@ const ReservationsScreen: React.FC = () => {
   }, [reservations]);
 
   const handleCreateReservation = async () => {
-    if (!selectedRestaurant) {
-      Alert.alert('Please select a restaurant first');
+    if (!restaurant) {
+      Alert.alert('Error', 'No restaurant selected');
       return;
     }
 
     const newReservation: Reservation = {
       id: Date.now().toString(),
-      restaurantId: selectedRestaurant.id,
-      restaurantName: selectedRestaurant.name,
-      date: date.toLocaleDateString('en-US', { 
-        weekday: 'short', 
-        month: 'short', 
-        day: 'numeric' 
-      }),
+      restaurantId: restaurant.id,
+      restaurantName: restaurant.name,
+      restaurantImage: restaurant.image,
+      restaurantLocation: restaurant.location,
+      customerName: userName,
+      date: formatDate(date),
       time: time.toLocaleTimeString('en-US', { 
         hour: '2-digit', 
         minute: '2-digit' 
       }),
       partySize,
-      tablePreference: tablePreference || undefined,
       specialRequests: specialRequests || undefined,
-      status: 'confirmed'
+      status: 'confirmed',
+      createdAt: new Date().toISOString(),
+      userId: userId
     };
 
-    const updatedReservations = [newReservation, ...reservations];
-    setReservations(updatedReservations);
-    setShowReservationModal(false);
-    resetForm();
-    Alert.alert('Success', 'Your reservation has been confirmed!');
+    try {
+      // Save to Firestore
+      const docRef = await addDoc(collection(db, 'reservations'), newReservation);
+      console.log('Reservation saved to database with ID: ', docRef.id);
+
+      // Update local state
+      const updatedReservations = [newReservation, ...reservations];
+      setReservations(updatedReservations);
+      setShowReservationModal(false);
+      resetForm();
+      
+      Alert.alert('Reservation Confirmed!', `Your table at ${restaurant.name} has been reserved for ${newReservation.date} at ${newReservation.time}.`);
+    } catch (error) {
+      console.error('Error saving reservation: ', error);
+      Alert.alert('Error', 'Failed to save reservation. Please try again.');
+    }
   };
 
-  const handleCancelReservation = (id: string) => {
+  const handleCancelReservation = async (id: string) => {
     Alert.alert(
       'Cancel Reservation',
       'Are you sure you want to cancel this reservation?',
@@ -215,11 +213,19 @@ const ReservationsScreen: React.FC = () => {
         },
         {
           text: 'Yes',
-          onPress: () => {
-            const updatedReservations = reservations.map(res => 
-              res.id === id ? { ...res, status: 'cancelled' } : res
-            );
-            setReservations(updatedReservations);
+          onPress: async () => {
+            try {
+              // In a real app, you would update the Firestore document here
+              // For now, we'll just update the local state
+              const updatedReservations = reservations.map(res => 
+                res.id === id ? { ...res, status: 'cancelled' } : res
+              );
+              setReservations(updatedReservations);
+              Alert.alert('Reservation Cancelled', 'Your reservation has been successfully cancelled.');
+            } catch (error) {
+              console.error('Error cancelling reservation: ', error);
+              Alert.alert('Error', 'Failed to cancel reservation. Please try again.');
+            }
           }
         }
       ]
@@ -227,62 +233,42 @@ const ReservationsScreen: React.FC = () => {
   };
 
   const resetForm = () => {
-    setSelectedRestaurant(null);
     setDate(new Date());
     setTime(new Date());
     setPartySize(2);
-    setTablePreference('');
     setSpecialRequests('');
   };
 
-  const upcomingReservations = reservations.filter(r => r.status === 'confirmed');
-  const historyReservations = reservations.filter(r => r.status !== 'confirmed');
+  const upcomingReservations = reservations
+    .filter(r => r.status === 'confirmed')
+    .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
 
-  const renderRestaurantItem = ({ item }: { item: Restaurant }) => (
-    <TouchableOpacity 
-      style={[
-        styles.restaurantItem,
-        selectedRestaurant?.id === item.id && styles.selectedRestaurant
-      ]}
-      onPress={() => setSelectedRestaurant(item)}
-    >
-      <Image source={item.image} style={styles.restaurantImage} />
-      <View style={styles.restaurantInfo}>
-        <Text style={styles.restaurantName}>{item.name}</Text>
-        <Text style={styles.restaurantLocation}>
-          <MaterialIcons name="location-on" size={14} color="#666" /> {item.location}
-        </Text>
-        <Text style={styles.restaurantCuisine}>{item.cuisine}</Text>
-        <View style={styles.ratingContainer}>
-          <MaterialIcons name="star" size={16} color="#FFD700" />
-          <Text style={styles.ratingText}>{item.rating}</Text>
-        </View>
-      </View>
-      {selectedRestaurant?.id === item.id && (
-        <MaterialIcons name="check-circle" size={24} color="#4CAF50" style={styles.checkIcon} />
-      )}
-    </TouchableOpacity>
-  );
+  const historyReservations = reservations
+    .filter(r => r.status !== 'confirmed')
+    .filter(r => historyFilter === 'all' || r.status === historyFilter)
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 
   const renderReservationItem = ({ item }: { item: Reservation }) => {
-    const restaurant = restaurants.find(r => r.id === item.restaurantId);
+    const reservationDate = new Date(item.createdAt);
     
     return (
       <View style={styles.reservationCard}>
         <View style={styles.reservationHeader}>
           <View style={styles.restaurantInfoContainer}>
-            {restaurant?.image && (
-              <Image source={restaurant.image} style={styles.reservationRestaurantImage} />
-            )}
-            <View>
+            <Image source={{ uri: item.restaurantImage }} style={styles.reservationRestaurantImage} />
+            <View style={styles.reservationInfo}>
               <Text style={styles.reservationTitle}>{item.restaurantName}</Text>
-              <Text style={styles.reservationSubtitle}>{restaurant?.location}</Text>
+              <Text style={styles.reservationSubtitle}>{item.restaurantLocation}</Text>
+              <Text style={styles.reservationDate}>
+                Booked on {reservationDate.toLocaleDateString()}
+              </Text>
             </View>
           </View>
           {item.status === 'confirmed' && (
             <TouchableOpacity 
               style={styles.cancelButton}
               onPress={() => handleCancelReservation(item.id)}
+              activeOpacity={0.7}
             >
               <Text style={styles.cancelButtonText}>Cancel</Text>
             </TouchableOpacity>
@@ -291,26 +277,24 @@ const ReservationsScreen: React.FC = () => {
         
         <View style={styles.reservationDetails}>
           <View style={styles.detailRow}>
-            <MaterialIcons name="calendar-today" size={18} color="#666" />
+            <MaterialIcons name="person" size={16} color={COLORS.textSecondary} />
+            <Text style={styles.detailText}>{item.customerName}</Text>
+          </View>
+          
+          <View style={styles.detailRow}>
+            <MaterialIcons name="calendar-today" size={16} color={COLORS.textSecondary} />
             <Text style={styles.detailText}>{item.date} at {item.time}</Text>
           </View>
           
           <View style={styles.detailRow}>
-            <Ionicons name="people" size={18} color="#666" />
-            <Text style={styles.detailText}>{item.partySize} people</Text>
+            <Ionicons name="people" size={16} color={COLORS.textSecondary} />
+            <Text style={styles.detailText}>{item.partySize} {item.partySize === 1 ? 'person' : 'people'}</Text>
           </View>
-          
-          {item.tablePreference && (
-            <View style={styles.detailRow}>
-              <MaterialIcons name="table-restaurant" size={18} color="#666" />
-              <Text style={styles.detailText}>{item.tablePreference} seating</Text>
-            </View>
-          )}
           
           {item.specialRequests && (
             <View style={styles.detailRow}>
-              <MaterialIcons name="edit-note" size={18} color="#666" />
-              <Text style={styles.detailText}>{item.specialRequests}</Text>
+              <MaterialIcons name="edit-note" size={16} color={COLORS.textSecondary} />
+              <Text style={styles.detailText} numberOfLines={2}>{item.specialRequests}</Text>
             </View>
           )}
         </View>
@@ -329,15 +313,44 @@ const ReservationsScreen: React.FC = () => {
     );
   };
 
+  const renderEmptyState = () => (
+    <View style={styles.emptyContainer}>
+      <MaterialIcons 
+        name="restaurant" 
+        size={48} 
+        color={COLORS.primaryLight} 
+        style={styles.emptyIcon}
+      />
+      <Text style={styles.emptyText}>
+        {activeTab === 'upcoming' 
+          ? 'No upcoming reservations' 
+          : 'No reservation history'}
+      </Text>
+      {activeTab === 'upcoming' && (
+        <TouchableOpacity 
+          style={styles.emptyActionButton}
+          onPress={() => setShowReservationModal(true)}
+          activeOpacity={0.7}
+        >
+          <Text style={styles.emptyActionButtonText}>Make a Reservation</Text>
+        </TouchableOpacity>
+      )}
+    </View>
+  );
+
   return (
     <View style={styles.container}>
       {/* Header */}
       <View style={styles.headerContainer}>
-        <TouchableOpacity onPress={() => router.back()}>
-          <Ionicons name="arrow-back" size={24} color="#333" />
+        <TouchableOpacity 
+          onPress={() => router.back()}
+          style={styles.backButton}
+          activeOpacity={0.7}
+        >
+          <Ionicons name="arrow-back" size={24} color={COLORS.text} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>My Reservations</Text>
-        <View style={{ width: 24 }} />
+        <View style={styles.headerRight} />
       </View>
 
       {/* Tabs */}
@@ -345,6 +358,7 @@ const ReservationsScreen: React.FC = () => {
         <TouchableOpacity
           style={[styles.tab, activeTab === 'upcoming' && styles.activeTab]}
           onPress={() => setActiveTab('upcoming')}
+          activeOpacity={0.7}
         >
           <Text style={[styles.tabText, activeTab === 'upcoming' && styles.activeTabText]}>
             Upcoming
@@ -353,6 +367,7 @@ const ReservationsScreen: React.FC = () => {
         <TouchableOpacity
           style={[styles.tab, activeTab === 'history' && styles.activeTab]}
           onPress={() => setActiveTab('history')}
+          activeOpacity={0.7}
         >
           <Text style={[styles.tabText, activeTab === 'history' && styles.activeTabText]}>
             History
@@ -360,39 +375,83 @@ const ReservationsScreen: React.FC = () => {
         </TouchableOpacity>
       </View>
 
-      {/* Reservation List */}
-      <FlatList
-        data={activeTab === 'upcoming' ? upcomingReservations : historyReservations}
-        renderItem={renderReservationItem}
-        keyExtractor={item => item.id}
-        contentContainerStyle={styles.listContainer}
-        ListEmptyComponent={
-          <View style={styles.emptyContainer}>
-            <MaterialIcons name="restaurant" size={48} color="#DDD" />
-            <Text style={styles.emptyText}>
-              {activeTab === 'upcoming' 
-                ? 'No upcoming reservations' 
-                : 'No reservation history'}
+      {/* History Filter */}
+      {activeTab === 'history' && (
+        <View style={styles.filterContainer}>
+          <TouchableOpacity
+            style={[
+              styles.filterButton,
+              historyFilter === 'all' && styles.activeFilterButton
+            ]}
+            onPress={() => setHistoryFilter('all')}
+            activeOpacity={0.7}
+          >
+            <Text style={[
+              styles.filterText,
+              historyFilter === 'all' && styles.activeFilterText
+            ]}>
+              All
             </Text>
-            {activeTab === 'upcoming' && (
-              <TouchableOpacity 
-                style={styles.emptyActionButton}
-                onPress={() => setShowReservationModal(true)}
-              >
-                <Text style={styles.emptyActionButtonText}>New Reservation</Text>
-              </TouchableOpacity>
-            )}
-          </View>
-        }
-      />
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[
+              styles.filterButton,
+              historyFilter === 'completed' && styles.activeFilterButton
+            ]}
+            onPress={() => setHistoryFilter('completed')}
+            activeOpacity={0.7}
+          >
+            <Text style={[
+              styles.filterText,
+              historyFilter === 'completed' && styles.activeFilterText
+            ]}>
+              Completed
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[
+              styles.filterButton,
+              historyFilter === 'cancelled' && styles.activeFilterButton
+            ]}
+            onPress={() => setHistoryFilter('cancelled')}
+            activeOpacity={0.7}
+          >
+            <Text style={[
+              styles.filterText,
+              historyFilter === 'cancelled' && styles.activeFilterText
+            ]}>
+              Cancelled
+            </Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
+      {/* Reservation List */}
+      {loading ? (
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color={COLORS.primary} />
+          <Text style={styles.loadingText}>Loading your reservations...</Text>
+        </View>
+      ) : (
+        <FlatList
+          data={activeTab === 'upcoming' ? upcomingReservations : historyReservations}
+          renderItem={renderReservationItem}
+          keyExtractor={item => item.id}
+          contentContainerStyle={styles.listContainer}
+          ListEmptyComponent={renderEmptyState}
+          showsVerticalScrollIndicator={false}
+        />
+      )}
 
       {/* New Reservation Button */}
-      {activeTab === 'upcoming' && upcomingReservations.length > 0 && (
+      {activeTab === 'upcoming' && !loading && (
         <TouchableOpacity 
           style={styles.newReservationButton}
           onPress={() => setShowReservationModal(true)}
+          activeOpacity={0.8}
         >
-          <Text style={styles.newReservationButtonText}>+ New Reservation</Text>
+          <MaterialIcons name="add" size={24} color="#FFF" />
+          <Text style={styles.newReservationButtonText}>New Reservation</Text>
         </TouchableOpacity>
       )}
 
@@ -405,35 +464,49 @@ const ReservationsScreen: React.FC = () => {
       >
         <View style={styles.modalOverlay}>
           <View style={styles.modalContainer}>
-            <ScrollView contentContainerStyle={styles.modalContent}>
+            <ScrollView 
+              contentContainerStyle={styles.modalContent}
+              keyboardShouldPersistTaps="handled"
+            >
               <View style={styles.modalHeader}>
                 <Text style={styles.modalTitle}>New Reservation</Text>
-                <TouchableOpacity onPress={() => setShowReservationModal(false)}>
-                  <MaterialIcons name="close" size={24} color="#666" />
+                <TouchableOpacity 
+                  onPress={() => setShowReservationModal(false)}
+                  activeOpacity={0.7}
+                >
+                  <MaterialIcons name="close" size={24} color={COLORS.text} />
                 </TouchableOpacity>
               </View>
 
-              {/* Restaurant Selection */}
-              <Text style={styles.sectionHeader}>Select Restaurant</Text>
-              <FlatList
-                data={restaurants}
-                renderItem={renderRestaurantItem}
-                keyExtractor={item => item.id}
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.restaurantList}
-              />
-
-              {selectedRestaurant && (
+              {restaurant && (
                 <>
+                  {/* Restaurant Info */}
+                  <View style={styles.restaurantHeader}>
+                    <Image source={{ uri: restaurant.image }} style={styles.restaurantModalImage} />
+                    <View style={styles.restaurantHeaderInfo}>
+                      <Text style={styles.restaurantModalName}>{restaurant.name}</Text>
+                      <Text style={styles.restaurantModalLocation}>
+                        <MaterialIcons name="location-on" size={14} color={COLORS.textSecondary} /> 
+                        {restaurant.location}
+                      </Text>
+                    </View>
+                  </View>
+
+                  {/* Customer Name */}
+                  <Text style={styles.sectionHeader}>Reservation For</Text>
+                  <View style={styles.inputField}>
+                    <Text style={styles.detailText}>{userName}</Text>
+                  </View>
+
                   {/* Date and Time Selection */}
                   <Text style={styles.sectionHeader}>Date and Time</Text>
                   <View style={styles.datetimeContainer}>
                     <TouchableOpacity 
                       style={styles.datetimeButton}
                       onPress={() => setShowDatePicker(true)}
+                      activeOpacity={0.7}
                     >
-                      <MaterialIcons name="calendar-today" size={20} color="#FF6B6B" />
+                      <MaterialIcons name="calendar-today" size={20} color={COLORS.primary} />
                       <Text style={styles.datetimeText}>
                         {date.toLocaleDateString('en-US', { 
                           weekday: 'short', 
@@ -446,8 +519,9 @@ const ReservationsScreen: React.FC = () => {
                     <TouchableOpacity 
                       style={styles.datetimeButton}
                       onPress={() => setShowTimePicker(true)}
+                      activeOpacity={0.7}
                     >
-                      <MaterialIcons name="access-time" size={20} color="#FF6B6B" />
+                      <MaterialIcons name="access-time" size={20} color={COLORS.primary} />
                       <Text style={styles.datetimeText}>
                         {time.toLocaleTimeString('en-US', { 
                           hour: '2-digit', 
@@ -468,6 +542,7 @@ const ReservationsScreen: React.FC = () => {
                           partySize === size && styles.selectedPartySizeButton
                         ]}
                         onPress={() => setPartySize(size)}
+                        activeOpacity={0.7}
                       >
                         <Text style={[
                           styles.partySizeText,
@@ -479,53 +554,28 @@ const ReservationsScreen: React.FC = () => {
                     ))}
                   </View>
 
-                  {/* Table Preference */}
-                  <Text style={styles.sectionHeader}>Table Preference (Optional)</Text>
-                  <View style={styles.preferenceContainer}>
-                    {tablePreferences.map(pref => (
-                      <TouchableOpacity
-                        key={pref}
-                        style={[
-                          styles.preferenceButton,
-                          tablePreference === pref && styles.selectedPreferenceButton
-                        ]}
-                        onPress={() => setTablePreference(pref)}
-                      >
-                        <Text style={[
-                          styles.preferenceText,
-                          tablePreference === pref && styles.selectedPreferenceText
-                        ]}>
-                          {pref}
-                        </Text>
-                      </TouchableOpacity>
-                    ))}
-                  </View>
-
                   {/* Special Requests */}
                   <Text style={styles.sectionHeader}>Special Requests (Optional)</Text>
                   <TextInput
                     style={styles.specialRequestsInput}
-                    placeholder="Any special requests?"
-                    placeholderTextColor="#999"
+                    placeholder="Any special requests? (e.g., birthday, allergies)"
+                    placeholderTextColor={COLORS.placeholder}
                     multiline
                     numberOfLines={3}
                     value={specialRequests}
                     onChangeText={setSpecialRequests}
                   />
+
+                  {/* Confirm Button */}
+                  <TouchableOpacity 
+                    style={styles.confirmButton}
+                    onPress={handleCreateReservation}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={styles.confirmButtonText}>Confirm Reservation</Text>
+                  </TouchableOpacity>
                 </>
               )}
-
-              {/* Confirm Button */}
-              <TouchableOpacity 
-                style={[
-                  styles.confirmButton,
-                  !selectedRestaurant && styles.disabledButton
-                ]}
-                onPress={handleCreateReservation}
-                disabled={!selectedRestaurant}
-              >
-                <Text style={styles.confirmButtonText}>Find a Table</Text>
-              </TouchableOpacity>
             </ScrollView>
           </View>
         </View>
@@ -543,6 +593,7 @@ const ReservationsScreen: React.FC = () => {
                 setDate(selectedDate);
               }
             }}
+            themeVariant="light"
           />
         )}
 
@@ -558,6 +609,7 @@ const ReservationsScreen: React.FC = () => {
                 setTime(selectedTime);
               }
             }}
+            themeVariant="light"
           />
         )}
       </Modal>
@@ -568,28 +620,34 @@ const ReservationsScreen: React.FC = () => {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#FFF5F5',
+    backgroundColor: COLORS.primaryLight,
   },
   headerContainer: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     padding: 16,
-    backgroundColor: '#FFF',
+    backgroundColor: COLORS.card,
     borderBottomWidth: 1,
-    borderBottomColor: '#EEE',
+    borderBottomColor: COLORS.border,
+  },
+  backButton: {
+    padding: 4,
   },
   headerTitle: {
     fontSize: 20,
     fontWeight: 'bold',
-    color: '#333',
+    color: COLORS.text,
+  },
+  headerRight: {
+    width: 32,
   },
   tabContainer: {
     flexDirection: 'row',
     marginHorizontal: 16,
     marginTop: 16,
     borderBottomWidth: 1,
-    borderBottomColor: '#EEE',
+    borderBottomColor: COLORS.border,
   },
   tab: {
     flex: 1,
@@ -599,29 +657,64 @@ const styles = StyleSheet.create({
     borderBottomColor: 'transparent',
   },
   activeTab: {
-    borderBottomColor: '#FF6B6B',
+    borderBottomColor: COLORS.primary,
   },
   tabText: {
     fontSize: 16,
-    color: '#666',
+    color: COLORS.textSecondary,
     fontWeight: '500',
   },
   activeTabText: {
-    color: '#FF6B6B',
+    color: COLORS.primary,
     fontWeight: '600',
+  },
+  filterContainer: {
+    flexDirection: 'row',
+    paddingHorizontal: 16,
+    marginTop: 8,
+    marginBottom: 8,
+  },
+  filterButton: {
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    borderRadius: 16,
+    marginRight: 8,
+    backgroundColor: COLORS.card,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  activeFilterButton: {
+    backgroundColor: COLORS.primary,
+    borderColor: COLORS.primary,
+  },
+  filterText: {
+    fontSize: 14,
+    color: COLORS.textSecondary,
+  },
+  activeFilterText: {
+    color: '#FFF',
   },
   listContainer: {
     padding: 16,
     paddingBottom: 80,
   },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  loadingText: {
+    marginTop: 16,
+    color: COLORS.textSecondary,
+  },
   reservationCard: {
-    backgroundColor: '#FFF',
+    backgroundColor: COLORS.card,
     borderRadius: 12,
     padding: 16,
     marginBottom: 12,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
+    shadowOpacity: 0.05,
     shadowRadius: 4,
     elevation: 2,
   },
@@ -634,22 +727,32 @@ const styles = StyleSheet.create({
   restaurantInfoContainer: {
     flexDirection: 'row',
     alignItems: 'center',
+    flex: 1,
+  },
+  reservationInfo: {
+    flex: 1,
   },
   reservationRestaurantImage: {
-    width: 50,
-    height: 50,
+    width: 60,
+    height: 60,
     borderRadius: 8,
     marginRight: 12,
   },
   reservationTitle: {
     fontSize: 16,
     fontWeight: 'bold',
-    color: '#333',
+    color: COLORS.text,
   },
   reservationSubtitle: {
     fontSize: 12,
-    color: '#666',
+    color: COLORS.textSecondary,
     marginTop: 2,
+  },
+  reservationDate: {
+    fontSize: 11,
+    color: COLORS.textSecondary,
+    marginTop: 4,
+    fontStyle: 'italic',
   },
   reservationDetails: {
     marginBottom: 12,
@@ -661,7 +764,9 @@ const styles = StyleSheet.create({
   },
   detailText: {
     marginLeft: 8,
-    color: '#666',
+    color: COLORS.text,
+    fontSize: 14,
+    flex: 1,
   },
   statusBadge: {
     alignSelf: 'flex-start',
@@ -671,13 +776,13 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
   confirmedStatus: {
-    backgroundColor: '#E3F2FD',
+    backgroundColor: 'rgba(76, 175, 80, 0.1)',
   },
   completedStatus: {
-    backgroundColor: '#E8F5E9',
+    backgroundColor: 'rgba(139, 195, 74, 0.1)',
   },
   cancelledStatus: {
-    backgroundColor: '#FFEBEE',
+    backgroundColor: 'rgba(244, 67, 54, 0.1)',
   },
   statusText: {
     fontSize: 12,
@@ -687,12 +792,12 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     paddingHorizontal: 12,
     borderRadius: 6,
-    backgroundColor: '#FFEBEE',
+    backgroundColor: 'rgba(244, 67, 54, 0.1)',
     borderWidth: 1,
-    borderColor: '#FF6B6B',
+    borderColor: COLORS.cancelled,
   },
   cancelButtonText: {
-    color: '#FF6B6B',
+    color: COLORS.cancelled,
     fontSize: 12,
     fontWeight: '500',
   },
@@ -702,37 +807,44 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     padding: 40,
   },
+  emptyIcon: {
+    marginBottom: 16,
+  },
   emptyText: {
-    marginTop: 16,
-    color: '#999',
+    marginTop: 8,
+    color: COLORS.textSecondary,
     fontSize: 16,
     textAlign: 'center',
+    lineHeight: 24,
   },
   emptyActionButton: {
     marginTop: 20,
-    backgroundColor: '#FF6B6B',
+    backgroundColor: COLORS.primary,
     paddingVertical: 12,
     paddingHorizontal: 24,
     borderRadius: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
   },
   emptyActionButtonText: {
     color: '#FFF',
     fontWeight: 'bold',
     fontSize: 16,
+    marginLeft: 8,
   },
   newReservationButton: {
     position: 'absolute',
     bottom: 24,
     right: 24,
-    backgroundColor: '#FF6B6B',
-    paddingVertical: 12,
+    backgroundColor: COLORS.primary,
+    paddingVertical: 14,
     paddingHorizontal: 24,
-    borderRadius: 24,
+    borderRadius: 30,
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
+    shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.2,
-    shadowRadius: 4,
-    elevation: 4,
+    shadowRadius: 8,
+    elevation: 6,
     flexDirection: 'row',
     alignItems: 'center',
   },
@@ -748,9 +860,9 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   modalContainer: {
-    backgroundColor: '#FFF',
-    borderTopLeftRadius: 16,
-    borderTopRightRadius: 16,
+    backgroundColor: COLORS.card,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
     maxHeight: '90%',
   },
   modalContent: {
@@ -766,74 +878,47 @@ const styles = StyleSheet.create({
   modalTitle: {
     fontSize: 20,
     fontWeight: 'bold',
-    color: '#333',
+    color: COLORS.text,
+  },
+  restaurantHeader: {
+    flexDirection: 'row',
+    marginBottom: 16,
+  },
+  restaurantModalImage: {
+    width: 80,
+    height: 80,
+    borderRadius: 8,
+    marginRight: 12,
+  },
+  restaurantHeaderInfo: {
+    flex: 1,
+    justifyContent: 'center',
+  },
+  restaurantModalName: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    color: COLORS.text,
+    marginBottom: 4,
+  },
+  restaurantModalLocation: {
+    fontSize: 14,
+    color: COLORS.textSecondary,
+    marginBottom: 4,
   },
   sectionHeader: {
     fontSize: 16,
     fontWeight: '600',
-    color: '#333',
+    color: COLORS.text,
     marginBottom: 12,
   },
-  restaurantList: {
-    paddingBottom: 8,
-  },
-  restaurantItem: {
-    width: 200,
-    backgroundColor: '#FFF',
-    borderRadius: 12,
-    padding: 12,
-    marginRight: 12,
+  inputField: {
+    backgroundColor: COLORS.card,
     borderWidth: 1,
-    borderColor: '#EEE',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-    elevation: 2,
-  },
-  selectedRestaurant: {
-    borderColor: '#FF6B6B',
-    backgroundColor: '#FFF5F5',
-  },
-  restaurantImage: {
-    width: '100%',
-    height: 100,
+    borderColor: COLORS.border,
     borderRadius: 8,
-    marginBottom: 8,
-  },
-  restaurantInfo: {
-    flex: 1,
-  },
-  restaurantName: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#333',
-  },
-  restaurantLocation: {
-    fontSize: 12,
-    color: '#666',
-    marginTop: 2,
-  },
-  restaurantCuisine: {
-    fontSize: 12,
-    color: '#FF6B6B',
-    marginTop: 2,
-    fontStyle: 'italic',
-  },
-  ratingContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginTop: 4,
-  },
-  ratingText: {
-    fontSize: 12,
-    color: '#666',
-    marginLeft: 4,
-  },
-  checkIcon: {
-    position: 'absolute',
-    top: 8,
-    right: 8,
+    padding: 12,
+    marginBottom: 16,
+    color: COLORS.text,
   },
   datetimeContainer: {
     flexDirection: 'row',
@@ -844,21 +929,16 @@ const styles = StyleSheet.create({
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FFF',
+    backgroundColor: COLORS.card,
     borderWidth: 1,
-    borderColor: '#EEE',
+    borderColor: COLORS.border,
     borderRadius: 8,
     padding: 12,
     marginRight: 8,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-    elevation: 2,
   },
   datetimeText: {
     marginLeft: 8,
-    color: '#333',
+    color: COLORS.text,
   },
   partySizeContainer: {
     flexDirection: 'row',
@@ -870,72 +950,38 @@ const styles = StyleSheet.create({
     height: 48,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: '#FFF',
+    backgroundColor: COLORS.card,
     borderWidth: 1,
-    borderColor: '#EEE',
+    borderColor: COLORS.border,
     borderRadius: 8,
     marginRight: 8,
     marginBottom: 8,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-    elevation: 2,
   },
   selectedPartySizeButton: {
-    backgroundColor: '#FF6B6B',
-    borderColor: '#FF6B6B',
+    backgroundColor: COLORS.primary,
+    borderColor: COLORS.primary,
   },
   partySizeText: {
     fontSize: 16,
-    color: '#333',
+    color: COLORS.text,
+    fontWeight: '500',
   },
   selectedPartySizeText: {
     color: '#FFF',
   },
-  preferenceContainer: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    marginBottom: 16,
-  },
-  preferenceButton: {
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    backgroundColor: '#FFF',
-    borderWidth: 1,
-    borderColor: '#EEE',
-    borderRadius: 20,
-    marginRight: 8,
-    marginBottom: 8,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-    elevation: 2,
-  },
-  selectedPreferenceButton: {
-    backgroundColor: '#FF6B6B',
-    borderColor: '#FF6B6B',
-  },
-  preferenceText: {
-    fontSize: 14,
-    color: '#333',
-  },
-  selectedPreferenceText: {
-    color: '#FFF',
-  },
   specialRequestsInput: {
     minHeight: 100,
-    backgroundColor: '#FFF',
+    backgroundColor: COLORS.card,
     borderWidth: 1,
-    borderColor: '#EEE',
+    borderColor: COLORS.border,
     borderRadius: 8,
     padding: 12,
     marginBottom: 24,
     textAlignVertical: 'top',
+    color: COLORS.text,
   },
   confirmButton: {
-    backgroundColor: '#FF6B6B',
+    backgroundColor: COLORS.primary,
     borderRadius: 8,
     padding: 16,
     alignItems: 'center',
@@ -944,9 +990,6 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.2,
     shadowRadius: 4,
     elevation: 4,
-  },
-  disabledButton: {
-    backgroundColor: '#CCC',
   },
   confirmButtonText: {
     color: '#FFF',

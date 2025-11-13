@@ -1,24 +1,23 @@
-// firebase/firebase.ts
-import AsyncStorage from "@react-native-async-storage/async-storage"; // ✅ Import AsyncStorage
-import { getAnalytics } from "firebase/analytics";
+// firebaseConfig.js
 import { initializeApp } from "firebase/app";
 import { getAuth } from "firebase/auth";
+import { getFirestore } from "firebase/firestore";
+import { getStorage } from "firebase/storage";
 
 const firebaseConfig = {
-  apiKey: "AIzaSyC-QoGPkd3GJNFwN7OKcldSFMQ5hzoAB60",
-  authDomain: "smartdine-f7a84.firebaseapp.com",
-  projectId: "smartdine-f7a84",
-  storageBucket: "smartdine-f7a84.firebasestorage.app",
-  messagingSenderId: "501173512274",
-  appId: "1:501173512274:web:7abe2dda5fd7bb47ed578b",
-  measurementId: "G-T6BQHT9EFT"
+  apiKey: "AIzaSyC76y3ANhfa-DXSupx_qt9acxiEDutDMeE",
+  authDomain: "smartdine-5f035.firebaseapp.com",
+  databaseURL: "https://smartdine-5f035-default-rtdb.firebaseio.com",
+  projectId: "smartdine-5f035",
+  storageBucket: "smartdine-5f035.firebasestorage.app",
+  messagingSenderId: "1018449392112",
+  appId: "1:1018449392112:web:228acbc42a7da5bbb2ed35",
 };
 
-// Initialize Firebase
 const app = initializeApp(firebaseConfig);
-const analytics = getAnalytics(app);
-
 const auth = getAuth(app);
+const storage = getStorage(app);
+const db = getFirestore(app);
 
-export { app, AsyncStorage, auth };
+export { app, auth, db, storage };
 

@@ -1,22 +1,42 @@
 {
   "expo": {
-    "name": "Smart Dine",
+    "name": "SmartDine",
     "slug": "smartdine",
     "version": "1.0.0",
-    "orientation": "portrait",
-    "icon": "./assets/images/smartdine.jpg",
     "scheme": "smartdine",
-    "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
-    "ios": {
-      "supportsTablet": true
-    },
+    "icon": "./assets/images/smartdine.png",
     "android": {
       "adaptiveIcon": {
-        "foregroundImage": "./assets/images/smartdine.jpg",
+        "foregroundImage": "./assets/images/smartdine.png",
         "backgroundColor": "#ffffff"
       },
-      "edgeToEdgeEnabled": true
+      "edgeToEdgeEnabled": true,
+      "package": "com.algadham.smartdine",
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "data": [
+            {
+              "scheme": "smartdine",
+              "host": "payment"
+            }
+          ],
+          "category": ["BROWSABLE", "DEFAULT"]
+        }
+      ]
+    },
+    "ios": {
+      "bundleIdentifier": "com.algadham.smartdine",
+      "scheme": "smartdine",
+      "infoPlist": {
+        "CFBundleURLTypes": [
+          {
+            "CFBundleURLSchemes": ["smartdine"]
+          }
+        ],
+        "LSApplicationQueriesSchemes": ["smartdine"]
+      }
     },
     "web": {
       "bundler": "metro",
@@ -28,7 +48,7 @@
       [
         "expo-splash-screen",
         {
-          "image": "./assets/images/smartdine.jpg",
+          "image": "./assets/images/smartdine.png",
           "imageWidth": 200,
           "resizeMode": "contain",
           "backgroundColor": "#ffffff"
@@ -42,8 +62,11 @@
     "extra": {
       "router": {},
       "eas": {
-        "projectId": "7238f1d8-9aeb-4894-8eae-a444f3db26c9"
-      }
+        "projectId": "04532ec7-cb78-4b05-b7cb-b06495321654"
+      },
+      "paystackSecretKey": "sk_live_c993ededeeff057e39b9d7af0c213d807bde6b8a",
+      "paystackPublicKey": "pk_live_6d143e545bd05da04799efac95f6a3f80f150f83",
+      "deepLinkHost": "smartdine.com"
     }
   }
 }
